@@ -1,5 +1,7 @@
 #include "tensor.h"
 
+#include "tensor_internal.h"
+
 #include <math.h>
 #include <stdint.h>
 
@@ -135,52 +137,58 @@ const char *tensor_status_string(TensorStatus status) {
  * Elementwise operations
  * --------------------------------------------------------- */
 
-TensorStatus tensor_add(const Tensor *a, const Tensor *b, Tensor *out) {
-  TensorStatus status = tensor_validate_binary(a, b, out);
+TensorStatus tensor_add(
+  const Tensor *a,
+  const Tensor *b,
+  Tensor *out
+) {
+  TensorStatus status =
+  tensor_validate_binary(a, b, out);
 
   if (status != TENSOR_SUCCESS)
     return status;
 
-  for (size_t i = 0; i < a->size; ++i)
-    out->data[i] = a->data[i] + b->data[i];
+  tensor_add_scalar(
+    a->data,
+    b->data,
+    out->data,
+    a->size
+  );
 
   return TENSOR_SUCCESS;
 }
 
 TensorStatus tensor_sub(const Tensor *a, const Tensor *b, Tensor *out) {
-  TensorStatus status = tensor_validate_binary(a, b, out);
+    TensorStatus status = tensor_validate_binary(a, b, out);
 
-  if (status != TENSOR_SUCCESS)
-    return status;
+    if (status != TENSOR_SUCCESS)
+        return status;
 
-  for (size_t i = 0; i < a->size; ++i)
-    out->data[i] = a->data[i] - b->data[i];
+    tensor_sub_scalar(a->data, b->data, out->data, a->size);
 
-  return TENSOR_SUCCESS;
+    return TENSOR_SUCCESS;
 }
 
 TensorStatus tensor_mul(const Tensor *a, const Tensor *b, Tensor *out) {
-  TensorStatus status = tensor_validate_binary(a, b, out);
+    TensorStatus status = tensor_validate_binary(a, b, out);
 
-  if (status != TENSOR_SUCCESS)
-    return status;
+    if (status != TENSOR_SUCCESS)
+        return status;
 
-  for (size_t i = 0; i < a->size; ++i)
-    out->data[i] = a->data[i] * b->data[i];
+    tensor_mul_scalar(a->data, b->data, out->data, a->size);
 
-  return TENSOR_SUCCESS;
+    return TENSOR_SUCCESS;
 }
 
 TensorStatus tensor_div(const Tensor *a, const Tensor *b, Tensor *out) {
-  TensorStatus status = tensor_validate_binary(a, b, out);
+    TensorStatus status = tensor_validate_binary(a, b, out);
 
-  if (status != TENSOR_SUCCESS)
-    return status;
+    if (status != TENSOR_SUCCESS)
+        return status;
 
-  for (size_t i = 0; i < a->size; ++i)
-    out->data[i] = a->data[i] / b->data[i];
+    tensor_div_scalar(a->data, b->data, out->data, a->size);
 
-  return TENSOR_SUCCESS;
+    return TENSOR_SUCCESS;
 }
 
 /* ---------------------------------------------------------
@@ -188,39 +196,36 @@ TensorStatus tensor_div(const Tensor *a, const Tensor *b, Tensor *out) {
  * --------------------------------------------------------- */
 
 TensorStatus tensor_scale(const Tensor *a, float scalar, Tensor *out) {
-  TensorStatus status = tensor_validate_unary(a, out);
+    TensorStatus status = tensor_validate_unary(a, out);
 
-  if (status != TENSOR_SUCCESS)
-    return status;
+    if (status != TENSOR_SUCCESS)
+        return status;
 
-  for (size_t i = 0; i < a->size; ++i)
-    out->data[i] = a->data[i] * scalar;
+    tensor_scale_scalar(a->data, scalar, out->data, a->size);
 
-  return TENSOR_SUCCESS;
+    return TENSOR_SUCCESS;
 }
 
 TensorStatus tensor_neg(const Tensor *a, Tensor *out) {
-  TensorStatus status = tensor_validate_unary(a, out);
+    TensorStatus status = tensor_validate_unary(a, out);
 
-  if (status != TENSOR_SUCCESS)
-    return status;
+    if (status != TENSOR_SUCCESS)
+        return status;
 
-  for (size_t i = 0; i < a->size; ++i)
-    out->data[i] = -a->data[i];
+    tensor_neg_scalar(a->data, out->data, a->size);
 
-  return TENSOR_SUCCESS;
+    return TENSOR_SUCCESS;
 }
 
 TensorStatus tensor_abs(const Tensor *a, Tensor *out) {
-  TensorStatus status = tensor_validate_unary(a, out);
+    TensorStatus status = tensor_validate_unary(a, out);
 
-  if (status != TENSOR_SUCCESS)
-    return status;
+    if (status != TENSOR_SUCCESS)
+        return status;
 
-  for (size_t i = 0; i < a->size; ++i)
-    out->data[i] = fabsf(a->data[i]);
+    tensor_abs_scalar(a->data, out->data, a->size);
 
-  return TENSOR_SUCCESS;
+    return TENSOR_SUCCESS;
 }
 
 /* ---------------------------------------------------------

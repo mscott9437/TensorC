@@ -1,5 +1,7 @@
 #include "tensor.h"
 
+#include "tensor_internal.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,9 +31,18 @@ static int tests_failed = 0;
     }                                                                          \
   } while (0)
 
-static int nearly_equal(float actual, float expected) {
-  const float epsilon = 1.0e-5f;
-  return fabsf(actual - expected) <= epsilon * fmaxf(1.0f, fabsf(expected));
+static int nearly_equal(float actual, float expected)
+{
+    const float epsilon = 1.0e-5f;
+
+    if (isnan(expected))
+        return isnan(actual);
+
+    if (isinf(expected))
+        return actual == expected;
+
+    return fabsf(actual - expected) <=
+           epsilon * fmaxf(1.0f, fabsf(expected));
 }
 
 static int array_equal(const float *actual, const float *expected,
@@ -345,6 +356,190 @@ static void test_multidimensional_tensors(void) {
              "2D tensor_add processes contiguous elements correctly");
 }
 
+static void test_nan_values(void)
+{
+    printf("\n== NaN and infinity ==\n");
+
+    float input_data[3] = {1.0f, NAN, INFINITY};
+    float output_data[3] = {0};
+
+    Tensor input = {
+        .data = input_data, .ndim = 1, .shape = {3}, .size = 3
+    };
+    Tensor output = {
+        .data = output_data, .ndim = 1, .shape = {3}, .size = 3
+    };
+
+    TEST_STATUS(tensor_abs(&input, &output), TENSOR_SUCCESS,
+                "tensor_abs accepts NaN and infinity");
+
+    TEST_CHECK(nearly_equal(output_data[0], 1.0f),
+               "absolute value preserves finite result");
+    TEST_CHECK(isnan(output_data[1]),
+               "absolute value preserves NaN");
+    TEST_CHECK(isinf(output_data[2]) && output_data[2] > 0.0f,
+               "absolute value preserves positive infinity");
+}
+
+/*
+ * Compare public operations against the private scalar kernels.
+ * These scalar kernels will remain the reference implementation
+ * when SIMD implementations are introduced.
+ */
+static int test_vector_boundary_size(size_t size)
+{
+    enum { MAX_TEST_SIZE = 1003 };
+
+    float a_data[MAX_TEST_SIZE];
+    float b_data[MAX_TEST_SIZE];
+    float output_data[MAX_TEST_SIZE];
+    float reference_data[MAX_TEST_SIZE];
+    float in_place_data[MAX_TEST_SIZE];
+
+    for (size_t i = 0; i < size; ++i) {
+        a_data[i] = ((int)(i % 23) - 11) * 0.25f;
+        b_data[i] = ((int)(i % 17) + 1) * 0.5f;
+    }
+
+    Tensor a = {
+        .data = a_data, .ndim = 1, .shape = {size}, .size = size
+    };
+
+    Tensor b = {
+        .data = b_data, .ndim = 1, .shape = {size}, .size = size
+    };
+
+    Tensor out = {
+        .data = output_data, .ndim = 1, .shape = {size}, .size = size
+    };
+
+    /*
+     * Each operation first calculates its expected result using
+     * the scalar reference kernel, then tests the public API.
+     */
+#define CHECK_OPERATION(name, reference_call, public_call)                  \
+    do {                                                                     \
+        reference_call;                                                      \
+        if ((public_call) != TENSOR_SUCCESS) {                               \
+            printf("       %s returned an error for size %zu\n",             \
+                   name, size);                                              \
+            return 0;                                                        \
+        }                                                                    \
+        if (!array_equal(output_data, reference_data, size)) {              \
+            printf("       %s differs from scalar reference at size %zu\n",  \
+                   name, size);                                              \
+            return 0;                                                        \
+        }                                                                    \
+    } while (0)
+
+    CHECK_OPERATION(
+        "tensor_add",
+        tensor_add_scalar(a_data, b_data, reference_data, size),
+        tensor_add(&a, &b, &out)
+    );
+
+    CHECK_OPERATION(
+        "tensor_sub",
+        tensor_sub_scalar(a_data, b_data, reference_data, size),
+        tensor_sub(&a, &b, &out)
+    );
+
+    CHECK_OPERATION(
+        "tensor_mul",
+        tensor_mul_scalar(a_data, b_data, reference_data, size),
+        tensor_mul(&a, &b, &out)
+    );
+
+    CHECK_OPERATION(
+        "tensor_div",
+        tensor_div_scalar(a_data, b_data, reference_data, size),
+        tensor_div(&a, &b, &out)
+    );
+
+    CHECK_OPERATION(
+        "tensor_scale",
+        tensor_scale_scalar(a_data, 2.5f, reference_data, size),
+        tensor_scale(&a, 2.5f, &out)
+    );
+
+    CHECK_OPERATION(
+        "tensor_neg",
+        tensor_neg_scalar(a_data, reference_data, size),
+        tensor_neg(&a, &out)
+    );
+
+    CHECK_OPERATION(
+        "tensor_abs",
+        tensor_abs_scalar(a_data, reference_data, size),
+        tensor_abs(&a, &out)
+    );
+
+#undef CHECK_OPERATION
+
+    /* Check exact in-place addition against the scalar reference. */
+    memcpy(in_place_data, a_data, size * sizeof(float));
+
+    Tensor in_place = {
+        .data = in_place_data, .ndim = 1,
+        .shape = {size}, .size = size
+    };
+
+    tensor_add_scalar(a_data, b_data, reference_data, size);
+
+    if (tensor_add(&in_place, &b, &in_place) != TENSOR_SUCCESS) {
+        printf("       in-place tensor_add returned an error at size %zu\n",
+               size);
+        return 0;
+    }
+
+    if (!array_equal(in_place_data, reference_data, size)) {
+        printf("       in-place tensor_add mismatch at size %zu\n", size);
+        return 0;
+    }
+
+    /* Check exact in-place absolute value against the scalar reference. */
+    memcpy(in_place_data, a_data, size * sizeof(float));
+
+    tensor_abs_scalar(a_data, reference_data, size);
+
+    if (tensor_abs(&in_place, &in_place) != TENSOR_SUCCESS) {
+        printf("       in-place tensor_abs returned an error at size %zu\n",
+               size);
+        return 0;
+    }
+
+    if (!array_equal(in_place_data, reference_data, size)) {
+        printf("       in-place tensor_abs mismatch at size %zu\n", size);
+        return 0;
+    }
+
+    return 1;
+}
+
+static void test_vector_boundaries(void)
+{
+    printf("\n== Vector boundary tests ==\n");
+
+    static const size_t test_sizes[] = {
+        0, 1, 7, 8, 9,
+        15, 16, 17,
+        31, 32, 33,
+        1003
+    };
+
+    for (size_t i = 0;
+         i < sizeof(test_sizes) / sizeof(test_sizes[0]);
+         ++i) {
+        char description[100];
+
+        snprintf(description, sizeof(description),
+                 "scalar reference matches public operations at size %zu",
+                 test_sizes[i]);
+
+        TEST_CHECK(test_vector_boundary_size(test_sizes[i]), description);
+    }
+}
+
 int main(void) {
   printf("========================================\n");
   printf(" Tensor Library Unit Tests\n");
@@ -356,7 +551,9 @@ int main(void) {
   test_reductions();
   test_utility_operations();
   test_multidimensional_tensors();
-
+  test_nan_values();
+  test_vector_boundaries();
+  
   printf("\n========================================\n");
   printf(" Tests run:    %d\n", tests_run);
   printf(" Tests passed: %d\n", tests_run - tests_failed);
