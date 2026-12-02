@@ -540,6 +540,114 @@ static void test_vector_boundaries(void)
     }
 }
 
+/* Check whether the current CPU supports AVX2 before calling
+ * AVX2 kernels directly.
+ */
+static int test_cpu_has_avx2(void)
+{
+  #if defined(__x86_64__) || defined(__i386__)
+  __builtin_cpu_init();
+  return __builtin_cpu_supports("avx2");
+  #else
+  return 0;
+  #endif
+}
+
+/* Test the AVX2 kernels directly, independently of runtime dispatch. */
+static void test_avx2_kernels(void)
+{
+  printf("\n== Direct AVX2 kernel tests ==\n");
+
+  if (!test_cpu_has_avx2()) {
+    printf("[SKIP] CPU does not support AVX2; "
+    "direct AVX2 tests skipped\n");
+    return;
+  }
+
+  static const size_t test_sizes[] = {
+    0, 1, 7, 8, 9,
+    15, 16, 17,
+    31, 32, 33,
+    1003
+  };
+
+  enum { MAX_TEST_SIZE = 1003 };
+
+  float a[MAX_TEST_SIZE];
+  float b[MAX_TEST_SIZE];
+  float output[MAX_TEST_SIZE];
+  float expected[MAX_TEST_SIZE];
+
+  /* Prepare input data. */
+  for (size_t i = 0; i < MAX_TEST_SIZE; ++i) {
+    a[i] = ((int)(i % 23) - 11) * 0.25f;
+    b[i] = ((int)(i % 17) - 8) * 0.5f;
+  }
+
+  const float scalar = 2.5f;
+
+  for (size_t s = 0;
+       s < sizeof(test_sizes) / sizeof(test_sizes[0]);
+  ++s) {
+
+    size_t n = test_sizes[s];
+
+    /* Direct AVX2 addition test. */
+    for (size_t i = 0; i < n; ++i)
+      expected[i] = a[i] + b[i];
+
+    tensor_add_avx2(a, b, output, n);
+
+    TEST_CHECK(array_equal(output, expected, n),
+               "AVX2 addition matches scalar reference");
+
+    /* Direct AVX2 subtraction test. */
+    for (size_t i = 0; i < n; ++i)
+      expected[i] = a[i] - b[i];
+
+    tensor_sub_avx2(a, b, output, n);
+
+    TEST_CHECK(array_equal(output, expected, n),
+               "AVX2 subtraction matches scalar reference");
+
+    /* Direct AVX2 multiplication test. */
+    for (size_t i = 0; i < n; ++i)
+      expected[i] = a[i] * b[i];
+
+    tensor_mul_avx2(a, b, output, n);
+
+    TEST_CHECK(array_equal(output, expected, n),
+               "AVX2 multiplication matches scalar reference");
+
+    /* Direct AVX2 scaling test. */
+    for (size_t i = 0; i < n; ++i)
+      expected[i] = a[i] * scalar;
+
+    tensor_scale_avx2(a, scalar, output, n);
+
+    TEST_CHECK(array_equal(output, expected, n),
+               "AVX2 scaling matches scalar reference");
+  }
+
+  /* Test exact in-place addition (output aliases first input). */
+  {
+    float in_place[17];
+    float expected_in_place[17];
+
+    for (size_t i = 0; i < 17; ++i) {
+      in_place[i] = a[i];
+      expected_in_place[i] = a[i] + b[i];
+    }
+
+    tensor_add_avx2(in_place, b, in_place, 17);
+
+    TEST_CHECK(array_equal(in_place, expected_in_place, 17),
+               "AVX2 addition supports in-place output");
+  }
+
+  printf("[INFO] Direct AVX2 kernel tests completed.\n");
+}
+
 int main(void) {
   printf("========================================\n");
   printf(" Tensor Library Unit Tests\n");
@@ -553,6 +661,7 @@ int main(void) {
   test_multidimensional_tensors();
   test_nan_values();
   test_vector_boundaries();
+  test_avx2_kernels();
   
   printf("\n========================================\n");
   printf(" Tests run:    %d\n", tests_run);

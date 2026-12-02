@@ -29,7 +29,9 @@ TensorC provides a simple API for contiguous, multidimensional `float` tensors, 
   - Shape comparison (`tensor_same_shape`)
   - Tensor validation (`tensor_validate`)
 - Exact in-place operations where supported
-- Private scalar-kernel implementations separated from the public API
+- Private scalar-kernel implementations retained as a portable reference and fallback
+- AVX2 kernels for addition, subtraction, multiplication, and scaling
+- Runtime AVX2 CPU feature detection and scalar fallback
 - Standalone unit tests with no external testing framework
 
 ## API Examples
@@ -40,58 +42,107 @@ tensor_mul(&a, &b, &out);
 tensor_scale(&a, 2.0f, &out);
 ```
 
-Operations use straightforward scalar C kernels. For example:
-
-```c
-for (size_t i = 0; i < size; ++i)
-    out[i] = a[i] + b[i];
-```
-
-The public operations validate tensor metadata, shapes, and data pointers before invoking the corresponding internal scalar kernel.
+The public API validates tensor metadata, shapes, and data pointers before invoking an internal implementation. Addition, subtraction, multiplication, and scaling select AVX2 kernels at runtime when the CPU supports AVX2; otherwise, they use the scalar kernels. Division, negation, and absolute value currently use scalar kernels.
 
 ## Project Status
 
-**Current release: 0.2.0 — Scalar Operations and Validation Baseline**
+**Current release: 0.3.0**
 
-The current implementation provides the foundational tensor operations using standard C scalar kernels. The public API is separated from the private scalar implementation layer, establishing a reference implementation for future optimized backends.
+Version 0.3.0 adds AVX2 implementations for selected elementwise operations, runtime CPU feature detection, and scalar fallback for CPUs without AVX2 support. The scalar kernels remain available as the portable reference implementation.
 
 ## Build
 
-From the project root, compile the library sources:
+The commands below use Clang and run from the project root. The AVX2 compiler flag is applied **only** when compiling `src/tensor_avx2.c`. Do not apply `-mavx2` to `tensor.c` or the test source, as those files must remain safe to run on systems without AVX2.
+
+### Optimized static library and unit tests
 
 ```bash
-cc -std=c11 -O2 -Wall -Wextra -Wpedantic \
+mkdir -p build
+
+clang -std=c11 -O2 -Wall -Wextra -Wpedantic \
     -Iinclude -Isrc \
-    -c src/tensor.c -o tensor.o
+    -c src/tensor.c -o build/tensor.o
 
-cc -std=c11 -O2 -Wall -Wextra -Wpedantic \
+clang -std=c11 -O2 -Wall -Wextra -Wpedantic \
     -Iinclude -Isrc \
-    -c src/tensor_scalar.c -o tensor_scalar.o
-```
+    -c src/tensor_scalar.c -o build/tensor_scalar.o
 
-Create a static library:
-
-```bash
-ar rcs libtensor.a tensor.o tensor_scalar.o
-```
-
-Compile and link the unit tests:
-
-```bash
-cc -std=c11 -O2 -Wall -Wextra -Wpedantic \
+clang -std=c11 -O2 -Wall -Wextra -Wpedantic -mavx2 \
     -Iinclude -Isrc \
-    tests/test.c -L. -ltensor -lm -o test
+    -c src/tensor_avx2.c -o build/tensor_avx2.o
+
+ar rcs build/libtensor.a \
+    build/tensor.o \
+    build/tensor_scalar.o \
+    build/tensor_avx2.o
+
+clang -std=c11 -O2 -Wall -Wextra -Wpedantic \
+    -Iinclude -Isrc \
+    tests/test.c -Lbuild -ltensor -lm \
+    -o build/test
 ```
 
-Run:
+Run the optimized test suite:
 
 ```bash
-./test
+./build/test
 ```
+
+### AddressSanitizer and UndefinedBehaviorSanitizer
+
+Keep sanitizer outputs in their own directory and use a separate executable. The AVX2 translation unit must still be compiled with `-mavx2`; the sanitizer flags are applied to every translation unit and again at link time.
+
+```bash
+mkdir -p build/sanitize
+
+clang -std=c11 -g -O1 \
+    -Wall -Wextra -Wpedantic \
+    -fsanitize=address,undefined \
+    -fno-omit-frame-pointer \
+    -Iinclude -Isrc \
+    -c src/tensor.c -o build/sanitize/tensor.o
+
+clang -std=c11 -g -O1 \
+    -Wall -Wextra -Wpedantic \
+    -fsanitize=address,undefined \
+    -fno-omit-frame-pointer \
+    -Iinclude -Isrc \
+    -c src/tensor_scalar.c -o build/sanitize/tensor_scalar.o
+
+clang -std=c11 -g -O1 -Wall -Wextra -Wpedantic \
+    -fsanitize=address,undefined \
+    -fno-omit-frame-pointer \
+    -mavx2 \
+    -Iinclude -Isrc \
+    -c src/tensor_avx2.c -o build/sanitize/tensor_avx2.o
+
+clang -std=c11 -g -O1 \
+    -Wall -Wextra -Wpedantic \
+    -fsanitize=address,undefined \
+    -fno-omit-frame-pointer \
+    -Iinclude -Isrc \
+    -c tests/test.c -o build/sanitize/test.o
+
+clang -fsanitize=address,undefined \
+    -fno-omit-frame-pointer \
+    build/sanitize/tensor.o \
+    build/sanitize/tensor_scalar.o \
+    build/sanitize/tensor_avx2.o \
+    build/sanitize/test.o \
+    -lm -o build/sanitize/test-sanitize
+```
+
+Run the sanitizer test suite:
+
+```bash
+./build/sanitize/test-sanitize
+```
+
+The direct AVX2 tests check CPU support before calling AVX2 functions. The public API also performs runtime dispatch, falling back to scalar kernels when AVX2 is unavailable. The AVX2 object can therefore be present in the executable without forcing the rest of the program to be compiled for AVX2.
 
 ## Testing
 
-The current test suite covers:
+The test suite covers:
 
 - Tensor validation and invalid arguments
 - Elementwise arithmetic and scalar operations
@@ -101,23 +152,12 @@ The current test suite covers:
 - Multidimensional tensors
 - NaN and infinity behavior for absolute value
 - Vector-boundary-sized inputs, including lengths around multiples of eight
-- Comparisons between public operations and the private scalar kernels
+- Comparisons between public operations and private scalar reference kernels
+- Direct AVX2 kernel comparisons against scalar reference results
+- Direct AVX2 boundary-size tests, including zero-length inputs and vector remainders
+- Direct AVX2 in-place addition
 
-The current suite contains **83 tests**. The scalar optimized build (`-O2`) and the AddressSanitizer/UndefinedBehaviorSanitizer build have both passed all 83 tests in the development environment.
-
-Run a sanitizer build:
-
-```bash
-cc -std=c11 -g -O1 \
-    -Wall -Wextra -Wpedantic \
-    -fsanitize=address,undefined \
-    -fno-omit-frame-pointer \
-    -Iinclude -Isrc \
-    src/tensor.c src/tensor_scalar.c tests/test.c \
-    -lm -o test-sanitize
-
-./test-sanitize
-```
+The optimized Clang build contains **132 tests** in the development environment. Run the sanitizer build separately to check the current AVX2-enabled sources under AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Design Goals
 
@@ -127,9 +167,11 @@ cc -std=c11 -g -O1 \
 - Explicit memory management by the application
 - Scalar reference kernels retained as a portable baseline
 - SIMD acceleration without changing the public API
+- Runtime CPU feature detection with a safe scalar fallback
 - Suitable for embedding into other applications
 
 ## Roadmap
 
-- **0.2.0 — Scalar Operations and Validation Baseline:** current release; foundational tensor operations, validation, scalar-kernel separation, and expanded tests.
-- **Next milestone — AVX2 acceleration:** introduce AVX2 kernels for selected elementwise operations, retain scalar fallback, and add runtime CPU feature detection.
+- **0.2.0 Scalar Operations and Validation Baseline:** foundational tensor operations, validation, scalar-kernel separation, and expanded tests.
+- **0.3.0 AVX2 Acceleration:** AVX2 kernels for selected elementwise operations, runtime CPU feature detection, scalar fallback, and direct AVX2 kernel tests.
+- **Next:** further optimization and an expanded library of kernels, i.e. softmax, matmul, etc.

@@ -3,6 +3,18 @@
 
 #include <stddef.h>
 
+void tensor_add_avx2(
+    const float *a, const float *b, float *out, size_t size);
+
+void tensor_sub_avx2(
+    const float *a, const float *b, float *out, size_t size);
+
+void tensor_mul_avx2(
+    const float *a, const float *b, float *out, size_t size);
+
+void tensor_scale_avx2(
+    const float *a, float scalar, float *out, size_t size);
+
 /* Binary operations */
 void tensor_add_scalar(
     const float *a,

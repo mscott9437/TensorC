@@ -5,6 +5,16 @@
 #include <math.h>
 #include <stdint.h>
 
+static int tensor_cpu_has_avx2(void)
+{
+  #if defined(__x86_64__) || defined(__i386__)
+  __builtin_cpu_init();
+  return __builtin_cpu_supports("avx2");
+  #else
+  return 0;
+  #endif
+}
+
 /* ---------------------------------------------------------
  * Internal validation
  * --------------------------------------------------------- */
@@ -140,44 +150,52 @@ const char *tensor_status_string(TensorStatus status) {
 TensorStatus tensor_add(
   const Tensor *a,
   const Tensor *b,
-  Tensor *out
-) {
-  TensorStatus status =
-  tensor_validate_binary(a, b, out);
+  Tensor *out)
+{
+  TensorStatus status = tensor_validate_binary(a, b, out);
 
   if (status != TENSOR_SUCCESS)
     return status;
 
-  tensor_add_scalar(
-    a->data,
-    b->data,
-    out->data,
-    a->size
-  );
+  if (tensor_cpu_has_avx2()) {
+    tensor_add_avx2(a->data, b->data, out->data, a->size);
+  } else {
+    tensor_add_scalar(a->data, b->data, out->data, a->size);
+  }
 
   return TENSOR_SUCCESS;
 }
 
-TensorStatus tensor_sub(const Tensor *a, const Tensor *b, Tensor *out) {
-    TensorStatus status = tensor_validate_binary(a, b, out);
+TensorStatus tensor_sub(const Tensor *a, const Tensor *b, Tensor *out)
+{
+  TensorStatus status = tensor_validate_binary(a, b, out);
 
-    if (status != TENSOR_SUCCESS)
-        return status;
+  if (status != TENSOR_SUCCESS)
+    return status;
 
+  if (tensor_cpu_has_avx2()) {
+    tensor_sub_avx2(a->data, b->data, out->data, a->size);
+  } else {
     tensor_sub_scalar(a->data, b->data, out->data, a->size);
+  }
 
-    return TENSOR_SUCCESS;
+  return TENSOR_SUCCESS;
 }
 
-TensorStatus tensor_mul(const Tensor *a, const Tensor *b, Tensor *out) {
-    TensorStatus status = tensor_validate_binary(a, b, out);
+TensorStatus tensor_mul(const Tensor *a, const Tensor *b, Tensor *out)
+{
+  TensorStatus status = tensor_validate_binary(a, b, out);
 
-    if (status != TENSOR_SUCCESS)
-        return status;
+  if (status != TENSOR_SUCCESS)
+    return status;
 
+  if (tensor_cpu_has_avx2()) {
+    tensor_mul_avx2(a->data, b->data, out->data, a->size);
+  } else {
     tensor_mul_scalar(a->data, b->data, out->data, a->size);
+  }
 
-    return TENSOR_SUCCESS;
+  return TENSOR_SUCCESS;
 }
 
 TensorStatus tensor_div(const Tensor *a, const Tensor *b, Tensor *out) {
@@ -195,15 +213,20 @@ TensorStatus tensor_div(const Tensor *a, const Tensor *b, Tensor *out) {
  * Scalar operations
  * --------------------------------------------------------- */
 
-TensorStatus tensor_scale(const Tensor *a, float scalar, Tensor *out) {
-    TensorStatus status = tensor_validate_unary(a, out);
+TensorStatus tensor_scale(const Tensor *a, float scalar, Tensor *out)
+{
+  TensorStatus status = tensor_validate_unary(a, out);
 
-    if (status != TENSOR_SUCCESS)
-        return status;
+  if (status != TENSOR_SUCCESS)
+    return status;
 
+  if (tensor_cpu_has_avx2()) {
+    tensor_scale_avx2(a->data, scalar, out->data, a->size);
+  } else {
     tensor_scale_scalar(a->data, scalar, out->data, a->size);
+  }
 
-    return TENSOR_SUCCESS;
+  return TENSOR_SUCCESS;
 }
 
 TensorStatus tensor_neg(const Tensor *a, Tensor *out) {
